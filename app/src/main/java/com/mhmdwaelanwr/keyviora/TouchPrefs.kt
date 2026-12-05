@@ -14,6 +14,7 @@ object TouchPrefs {
     const val DOUBLE = "double_action"
     const val LONG = "long_action"
     const val SNAP_TO_EDGE = "snap_to_edge"
+    const val SLOW_SCREENSHOT = "slow_screenshot_restore"
 
     // Primary grid slots. Stored by slot, not by label, so customization survives upgrades.
     val quickKeys = Array(6) { "quick_${it + 1}" }

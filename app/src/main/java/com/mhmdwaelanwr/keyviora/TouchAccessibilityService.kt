@@ -39,6 +39,7 @@ class TouchAccessibilityService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val screenshot = ScreenshotSession()
     private lateinit var windowManager: WindowManager
     private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
@@ -95,6 +96,7 @@ class TouchAccessibilityService : AccessibilityService() {
 
     private fun cleanup() {
         handler.removeCallbacksAndMessages(null)
+        screenshot.finish()
         if (torchCallbackRegistered) {
             try {
                 (getSystemService(CAMERA_SERVICE) as CameraManager).unregisterTorchCallback(torchCallback)
@@ -129,6 +131,7 @@ class TouchAccessibilityService : AccessibilityService() {
         prefs().edit().putInt(TouchPrefs.X, params.x).putInt(TouchPrefs.Y, params.y).apply()
     }
 
+    @android.annotation.SuppressLint("RtlHardcoded")
     private fun createBubble() {
         if (bubbleView != null) return
         val diameter = dp(prefs().getInt(TouchPrefs.SIZE, 60).coerceIn(48, 88))
@@ -164,7 +167,8 @@ class TouchAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.TOP or Gravity.LEFT
+            setTitle("KEYVIORA bubble")
             x = BubbleBounds.clamp(prefs().getInt(TouchPrefs.X, defaultX), metrics.widthPixels, diameter)
             y = BubbleBounds.clampWithinInsets(
                 prefs().getInt(TouchPrefs.Y, defaultY),
@@ -226,6 +230,7 @@ class TouchAccessibilityService : AccessibilityService() {
             true
         }
         try {
+            button.visibility = if (screenshot.shouldShowBubble(prefs().getBoolean(TouchPrefs.BUBBLE_VISIBLE, true))) View.VISIBLE else View.GONE
             windowManager.addView(button, layout)
             refreshAppearance()
         } catch (ex: Exception) {
@@ -269,12 +274,18 @@ class TouchAccessibilityService : AccessibilityService() {
     }
 
     /** Actual overlay state, not merely the last value saved in preferences. */
-    fun isBubbleVisible(): Boolean = bubbleView?.visibility == View.VISIBLE
+    fun isBubbleVisible(): Boolean = bubbleView?.isAttachedToWindow == true && bubbleView?.visibility == View.VISIBLE
+
+    fun isTakingScreenshot(): Boolean = screenshot.active
+
+    private fun applyBubbleVisibility() {
+        bubbleView?.visibility = if (screenshot.shouldShowBubble(prefs().getBoolean(TouchPrefs.BUBBLE_VISIBLE, true))) View.VISIBLE else View.GONE
+    }
 
     fun setBubbleVisible(visible: Boolean) {
         prefs().edit().putBoolean(TouchPrefs.BUBBLE_VISIBLE, visible).apply()
         if (visible && bubbleView == null) createBubble()
-        bubbleView?.visibility = if (visible) View.VISIBLE else View.GONE
+        applyBubbleVisibility()
         if (!visible) closeMenu()
     }
 
@@ -296,14 +307,14 @@ class TouchAccessibilityService : AccessibilityService() {
 
     private fun execute(action: String) {
         // An explicitly disabled gesture must not close an already-open panel.
-        if (action == "NONE") return
+        if (action == "NONE" || screenshot.active) return
         // Close first so system screenshots do not capture the expanded menu.
         if (action != "MENU") closeMenu()
         when (action) {
             "MENU" -> if (menuView == null) showMenu() else closeMenu()
             "LOCK" -> global(GLOBAL_ACTION_LOCK_SCREEN)
             "POWER" -> showPowerConfirmation()
-            "SCREENSHOT" -> handler.postDelayed({ global(GLOBAL_ACTION_TAKE_SCREENSHOT) }, 160)
+            "SCREENSHOT" -> captureCleanScreenshot()
             "HOME" -> global(GLOBAL_ACTION_HOME)
             "BACK" -> global(GLOBAL_ACTION_BACK)
             "RECENTS" -> global(GLOBAL_ACTION_RECENTS)
@@ -321,7 +332,33 @@ class TouchAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Two-step confirmation: never casually power off a HONOR with a broken power key. */
+    /**
+     * Suppress both windows before asking Android to capture the screen.
+     * GLOBAL_ACTION_TAKE_SCREENSHOT reports dispatch, not completion, so wait for
+     * the compositor before dispatch and give the OEM screenshot UI time to finish.
+     */
+    private fun captureCleanScreenshot() {
+        if (!screenshot.begin()) return
+        closeMenu()
+        applyBubbleVisibility()
+        handler.postDelayed({
+            val accepted = try {
+                performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            } catch (_: Exception) { false }
+            val delay = when {
+                !accepted -> 0L
+                prefs().getBoolean(TouchPrefs.SLOW_SCREENSHOT, false) -> ScreenshotSession.SLOW_RESTORE_MS
+                else -> ScreenshotSession.RESTORE_MS
+            }
+            handler.postDelayed({
+                screenshot.finish()
+                applyBubbleVisibility()
+                if (!accepted) toast("Screenshot is unavailable on this screen or Android version")
+            }, delay)
+        }, ScreenshotSession.SETTLE_MS)
+    }
+
+    /** Two-step confirmation: never casually power off a phone with a broken power key. */
     private fun showPowerConfirmation() {
         if (menuView != null) closeMenu()
         val box = LinearLayout(this).apply {
@@ -331,7 +368,7 @@ class TouchAccessibilityService : AccessibilityService() {
         }
         val heading = menuText("POWER BUTTON WARNING", 16f, TouchStyle.AMBER, true)
         box.addView(heading)
-        val warning = menuText("Your physical power button is broken. If you completely switch off this phone, KEYVIORA cannot turn it back on.", 14f, TouchStyle.WHITE).apply {
+        val warning = menuText("If your physical power button is broken, fully switching off this phone may leave you unable to turn it back on. KEYVIORA cannot start a powered-off phone.", 14f, TouchStyle.WHITE).apply {
             setPadding(0, dp(12), 0, dp(12))
         }
         box.addView(warning)
@@ -432,17 +469,17 @@ class TouchAccessibilityService : AccessibilityService() {
     private fun showMenu() = showMenuPage(0)
 
     private fun showMenuPage(page: Int) {
-        if (menuView != null) return
+        if (menuView != null || screenshot.active) return
         val accent = prefs().getInt(TouchPrefs.ACCENT, TouchStyle.BLUE)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(15))
-            background = background(0xFF101A2A.toInt(), 28, 0xFF345075.toInt())
+            background = background(TouchStyle.SURFACE, 28, TouchStyle.BORDER)
             elevation = dp(16).toFloat()
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val title = menuText(if (page == 0) "QUICK CONTROLS" else "MORE TOOLS", 14f, TouchStyle.MUTED, true)
-        header.addView(title, LinearLayout.LayoutParams(0, dp(34), 1f))
+        val title = menuText(if (page == 0) "Quick controls" else "More tools", 20f, TouchStyle.WHITE, true)
+        header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         val dismiss = menuText("×", 29f).apply {
             gravity = Gravity.CENTER
             isClickable = true
@@ -476,11 +513,13 @@ class TouchAccessibilityService : AccessibilityService() {
                 panel.addView(menuText("MORE ACTIONS", 11f, TouchStyle.MUTED, true))
             }
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((symbol, label, action) in r) {
+            for ((_, label, action) in r) {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    background = background(if (action == "LOCK") 0xFF2B65EF.toInt() else 0xFF19283E.toInt(), 17)
+                    background = TouchStyle.pressable(this@TouchAccessibilityService, TouchStyle.TILE, 18, TouchStyle.BORDER)
+                    minimumHeight = dp(90)
+                    setPadding(dp(4), dp(10), dp(4), dp(10))
                     isClickable = true
                     isFocusable = true
                     contentDescription = label
@@ -489,14 +528,13 @@ class TouchAccessibilityService : AccessibilityService() {
                         execute(action)
                     }
                 }
-                val glyph = menuText(symbol, 25f, if (action == "LOCK") TouchStyle.WHITE else accent, true).apply {
-                    gravity = Gravity.CENTER
-                    background = background(if (action == "LOCK") 0xFF457FF4.toInt() else 0xFF243B59.toInt(), 40)
+                val glyph = ActionIcon(this, action, accent).apply {
+                    background = background(TouchStyle.BG, 40)
                 }
                 cell.addView(glyph, LinearLayout.LayoutParams(dp(43), dp(43)))
                 val caption = menuText(label, 12f, TouchStyle.WHITE, true).apply { gravity = Gravity.CENTER }
-                cell.addView(caption, LinearLayout.LayoutParams(-1, dp(22)).apply { topMargin = dp(2) })
-                line.addView(cell, LinearLayout.LayoutParams(0, dp(91), 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
+                cell.addView(caption, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+                line.addView(cell, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
             }
             panel.addView(line)
         }
@@ -536,16 +574,18 @@ class TouchAccessibilityService : AccessibilityService() {
 
             val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val navigate = listOf(Triple("↶", "Back", "BACK"),Triple("⌂", "Home", "HOME"),Triple("▤", "Recent", "RECENTS"))
-            for ((icon,label,action) in navigate) {
+            for ((_,label,action) in navigate) {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     background = background(TouchStyle.SURFACE, 16)
                     isClickable = true
+                    isFocusable = true
+                    contentDescription = label
                     setOnClickListener { hapticFeedback(it); execute(action) }
                 }
-                val iconText = menuText(icon, 25f, TouchStyle.MINT, true).apply { gravity = Gravity.CENTER }
-                cell.addView(iconText, LinearLayout.LayoutParams(-1, dp(32)))
+                val iconText = ActionIcon(this, action, TouchStyle.MINT)
+                cell.addView(iconText, LinearLayout.LayoutParams(dp(36), dp(36)))
                 val textLabel = menuText(label, 11f).apply { gravity = Gravity.CENTER }
                 cell.addView(textLabel, LinearLayout.LayoutParams(-1, dp(21)))
                 nav.addView(cell, LinearLayout.LayoutParams(0, dp(68), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
@@ -562,7 +602,7 @@ class TouchAccessibilityService : AccessibilityService() {
         panel.addView(more, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
 
         // Keep the full menu reachable with larger fonts or limited landscape height.
-        val maxHeight = (resources.displayMetrics.heightPixels - dp(40)).coerceAtLeast(dp(160))
+        val maxHeight = (resources.displayMetrics.heightPixels - dp(72)).coerceAtLeast(dp(160))
         val scroll = object : ScrollView(this) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 super.onMeasure(

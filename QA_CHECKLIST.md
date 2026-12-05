@@ -1,4 +1,4 @@
-# KEYVIORA 0.8.0-beta — HONOR / Android acceptance checklist
+# KEYVIORA 0.9.0-beta — HONOR / OPPO / realme / Android acceptance checklist
 
 ## Onboarding & recovery
 - [ ] On first install, Home clearly offers **Enable accessibility**, and tapping it opens system settings.
@@ -9,7 +9,7 @@
 - [ ] Camera denial/re-approval does not crash; the user sees useful feedback.
 
 ## Usability & accessibility
-- [ ] Brand and status fit a narrow HONOR screen without being cut off.
+- [ ] Brand and status fit a narrow Android screen without being cut off.
 - [ ] Floating menu stays scrollable in landscape and with system large text.
 - [ ] Close/menu navigation and action tiles have comfortably sized touch targets.
 - [ ] TalkBack announces navigation tab selection, color names and key actions.
@@ -56,3 +56,26 @@
 - [ ] Long-term service stability with HONOR battery optimization restrictions reviewed.
 
 **Never test a full shutdown on a device with a broken physical power button.**
+
+## 0.9 device and screenshot acceptance (repeat on each real device)
+
+Record model, Android version, OEM UI version and exact APK commit before testing.
+
+| Model | Baseline | Hardware test |
+| --- | --- | --- |
+| HONOR 50 | Actual installed OS | Pending |
+| OPPO Reno10 5G (CPH2531) | Android 13 / ColorOS | Pending |
+| realme C21Y | Android 11 / realme UI | Pending |
+
+- [ ] Install/upgrade without losing configured gestures and style.
+- [ ] Setup displays correct manufacturer/model/OS; battery and App info links work or explain when unavailable.
+- [ ] Enable Accessibility; lock and wake, volume, flashlight and navigation work on installed firmware.
+- [ ] In a normal app, double-tap the bubble: screenshot contains neither bubble nor panel; bubble returns to its previous position and opacity.
+- [ ] Repeat via the quick panel and Home Screenshot tile, including portrait/landscape, compact screens and larger system fonts.
+- [ ] Repeat rapid screenshot requests; no duplicate capture while suppression is active.
+- [ ] Hide the bubble manually, capture via Home, and confirm it stays hidden.
+- [ ] Try slow screenshot mode if normal timing is insufficient. Verify temporary hiding only; no capture of protected content.
+- [ ] Disable Accessibility during capture; re-enable it and check saved bubble state is respected.
+- [ ] Leave device idle, switch apps and reboot; confirm service recovery with manufacturer battery settings as appropriate.
+- [ ] Test native system screenshots separately; this is not a guarantee of bubble exclusion for hardware or OEM gestures.
+- [ ] Verify CI APK and all three emulator artifacts correspond to the same commit.

@@ -3,14 +3,16 @@ package com.mhmdwaelanwr.keyviora
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
 
 /** Shared palette mirrored from the editable Figma KEYVIORA design. */
 object TouchStyle {
-    val BG = 0xFF080E1A.toInt()
-    val SURFACE = 0xFF121D2E.toInt()
-    val TILE = 0xFF19283E.toInt()
-    val BORDER = 0xFF2B3E56.toInt()
-    val BLUE = 0xFF5B93FF.toInt()
+    val BG = 0xFF0A101B.toInt()
+    val SURFACE = 0xFF121C2A.toInt()
+    val TILE = 0xFF1B293B.toInt()
+    val BORDER = 0xFF304054.toInt()
+    val BLUE = 0xFF80B0FF.toInt()
     val BLUE_DARK = 0xFF2B65EF.toInt()
     val MINT = 0xFF58DEBE.toInt()
     val WHITE = 0xFFF5F8FF.toInt()
@@ -35,6 +37,9 @@ object TouchStyle {
             cornerRadius = dp(context, radius).toFloat()
             if (stroke != null) setStroke(dp(context, 1), stroke)
         }
+    fun pressable(context: Context, color: Int, radius: Int = 20, stroke: Int? = null): RippleDrawable =
+        RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg(context, color, radius, stroke), null)
+
     fun oval(context: Context, color: Int, stroke: Int? = null): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.OVAL
