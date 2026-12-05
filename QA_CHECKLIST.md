@@ -1,4 +1,4 @@
-# KEYVIORA 0.9.0-beta — HONOR / OPPO / realme / Android acceptance checklist
+# KEYVIORA 1.0.0-beta — HONOR / OPPO / realme / Android acceptance checklist
 
 ## Onboarding & recovery
 - [ ] On first install, Home clearly offers **Enable accessibility**, and tapping it opens system settings.
@@ -79,3 +79,15 @@ Record model, Android version, OEM UI version and exact APK commit before testin
 - [ ] Leave device idle, switch apps and reboot; confirm service recovery with manufacturer battery settings as appropriate.
 - [ ] Test native system screenshots separately; this is not a guarantee of bubble exclusion for hardware or OEM gestures.
 - [ ] Verify CI APK and all three emulator artifacts correspond to the same commit.
+
+## 1.0 experience regression
+- [ ] Apply each preset; confirm only gesture and quick-grid assignments change. Cancel must preserve the prior settings.
+- [ ] Easy tap opens the menu immediately; long press and drag remain functional. Switch back to a double-tap preset and confirm the double gesture triggers once.
+- [ ] Add KEYVIORA Quick Settings tile on API 33+; add manually on API 30. Hide and restore the bubble; disable Accessibility and confirm tile opens setup instead of claiming active.
+- [ ] Auto-dim after six seconds, then tap and hold; configured opacity returns with no smaller hit target. Disable Auto-dim and confirm it remains visible.
+- [ ] One-hand menu fits the portrait screen, centers when landscape, and does not clip under nav/status bars.
+- [ ] Adjust volume repeatedly from the panel; panel remains open and reflects system media volume. Confirm mute/unmute and media keys with an active player.
+- [ ] Choose and search for a favorite app. Assign it to the gesture/grid and launch; uninstall the app and confirm graceful fallback.
+- [ ] Tap delayed screenshot and cancel; no capture occurs and bubble restores. Repeat without cancel: timer/menu/bubble absent in image and bubble restores. Rotate during countdown and verify cancellation.
+- [ ] Split-screen action works when exposed by Android; unsupported builds report unavailable.
+- [ ] Verify Android 11, 13 and 15 smoke tests and physically test HONOR 50, OPPO Reno10 and realme C21Y.

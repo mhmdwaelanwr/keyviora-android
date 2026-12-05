@@ -3,6 +3,14 @@ package com.mhmdwaelanwr.keyviora
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.graphics.drawable.Icon
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.ListView
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -220,11 +228,11 @@ class MainActivity : Activity() {
 
     private fun runAction(action: String) {
         // Media-volume replacement should work before the accessibility service is enabled.
-        if (action == "VOLUME_UP" || action == "VOLUME_DOWN") {
+        if (action in listOf("VOLUME_UP", "VOLUME_DOWN", "MUTE")) {
             try {
                 audio.adjustStreamVolume(
                     AudioManager.STREAM_MUSIC,
-                    if (action == "VOLUME_UP") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                    when (action) { "VOLUME_UP" -> AudioManager.ADJUST_RAISE; "MUTE" -> AudioManager.ADJUST_TOGGLE_MUTE; else -> AudioManager.ADJUST_LOWER },
                     AudioManager.FLAG_SHOW_UI
                 )
                 updateDashboardVolume()
@@ -281,7 +289,7 @@ class MainActivity : Activity() {
         add(hero, heroRow)
         if (capturing) {
             add(hero, text("The floating button returns automatically.", 13f, TouchStyle.MUTED), 12)
-            hero.postDelayed({ if (!isFinishing && hero.isAttachedToWindow) render() }, 3200L)
+            hero.postDelayed({ if (!isFinishing && hero.isAttachedToWindow) render() }, 6500L)
         } else if (active) {
             add(hero, roundedButton(if (bubbleVisible) "Open quick controls" else "Show floating button") {
                 if (!bubbleVisible) {
@@ -333,14 +341,27 @@ class MainActivity : Activity() {
         }
         add(page, grid)
         val card = card()
-        val volumeHeader = labelRow("◖))   Media volume", "Drag to adjust media sound", "${volumePercent()}%")
+        val volumeHeader = labelRow("◖))   Media volume", "Drag to adjust media sound", volumeDisplay())
         add(card, volumeHeader)
         val volumeLabel = volumeHeader.getChildAt(volumeHeader.childCount - 1) as TextView
-        val bar = volumeSeekBar { volumeLabel.text = "${volumePercent()}%" }
+        val bar = volumeSeekBar { volumeLabel.text = volumeDisplay() }
         dashboardVolumeText = volumeLabel
         dashboardVolumeBar = bar
         add(card, bar, 8, -1, dp(48))
+        add(card, roundedButton("Mute / unmute", false) { runAction("MUTE") }, 4)
         add(page, card, 17)
+
+        val shortcut = card()
+        add(shortcut, text("Your current gestures", 16f, TouchStyle.WHITE, true))
+        val gestureNames = listOf("Tap", "Double tap", "Hold")
+        val gestureKeys = listOf(TouchPrefs.SINGLE, TouchPrefs.DOUBLE, TouchPrefs.LONG)
+        val defaults = listOf("MENU", "SCREENSHOT", "LOCK")
+        gestureKeys.forEachIndexed { index, key ->
+            val action = TouchActionCatalog.resolve(prefs.getString(key, defaults[index]), defaults[index])
+            add(shortcut, labelRow(gestureNames[index], action.shortLabel), 12)
+        }
+        add(shortcut, roundedButton("Customize or choose a preset", false) { tab = 2; render(resetScroll = true) }, 12)
+        add(page, shortcut, 14)
 
         val tip = card()
         add(tip, text("Clean screenshots", 16f, TouchStyle.WHITE, true))
@@ -351,8 +372,10 @@ class MainActivity : Activity() {
 
     private fun updateDashboardVolume() {
         dashboardVolumeBar?.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-        dashboardVolumeText?.text = "${volumePercent()}%"
+        dashboardVolumeText?.text = volumeDisplay()
     }
+
+    private fun volumeDisplay() = if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) "Muted" else "${volumePercent()}%"
 
     private fun volumePercent(): Int {
         val maximum = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -438,6 +461,8 @@ class MainActivity : Activity() {
         }
         hapticRow.addView(hapticSwitch, LinearLayout.LayoutParams(dp(58), dp(52)))
         add(controls, hapticRow, 5)
+        add(controls, preferenceSwitch("Auto-dim", "Fade the bubble after 6 seconds; the touch target stays full size", TouchPrefs.AUTO_DIM, false) { svc?.refreshAppearance() }, 5)
+        add(controls, preferenceSwitch("One-hand panel", "Place controls near the bottom in portrait mode", TouchPrefs.ONE_HAND_PANEL, true), 5)
         val screenshotRow = row().apply { minimumHeight = dp(68) }
         screenshotRow.addView(
             labelRow("Slow screenshot mode", "Keep the bubble hidden longer if it appears in a capture"),
@@ -500,6 +525,20 @@ class MainActivity : Activity() {
         add(page, helpers, 22)
     }
 
+    private fun preferenceSwitch(title: String, subtitle: String, key: String, default: Boolean, after: () -> Unit = {}): View {
+        val r = row().apply { minimumHeight = dp(68) }
+        r.addView(labelRow(title, subtitle), LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(Switch(this).apply {
+            isChecked = prefs.getBoolean(key, default)
+            contentDescription = title
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(key, checked).apply()
+                after()
+            }
+        }, LinearLayout.LayoutParams(dp(58), dp(52)))
+        return r
+    }
+
     private fun slider(parent: LinearLayout, key: String, min: Int, max: Int, initial: Int) {
         val seek = SeekBar(this).apply {
             this.max = max - min
@@ -525,10 +564,27 @@ class MainActivity : Activity() {
         add(page, text("Touch gestures", 30f, TouchStyle.WHITE, true), 12)
         add(page, text("Choose exactly what each tap on the floating control does.", 14f, TouchStyle.MUTED), 4)
         val hint = card()
-        add(hint, text("Recommended setup", 15f, TouchStyle.WHITE, true))
-        add(hint, text("Single tap → Quick menu   •   Double tap → Screenshot   •   Hold → Lock screen", 13f, TouchStyle.MUTED), 8)
-        add(hint, text("Tip: A double tap waits briefly to distinguish it from a single tap.", 12f, TouchStyle.MUTED), 8)
+        add(hint, text("Choose a preset", 18f, TouchStyle.WHITE, true))
+        add(hint, text("Start with a mode that fits you. You can change any shortcut afterward.", 13f, TouchStyle.MUTED), 7)
+        ControlPresets.all.forEach { preset ->
+            val item = labelRow(preset.title, preset.description, "›").apply {
+                minimumHeight = dp(62)
+                background = TouchStyle.pressable(this@MainActivity, TouchStyle.TILE, 14)
+                pad(this, 12, 8, 10, 8)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { applyPreset(preset) }
+            }
+            add(hint, item, 8)
+        }
         add(page, hint, 19)
+        val favorite = card()
+        add(favorite, text("Favorite app", 16f, TouchStyle.WHITE, true))
+        add(favorite, text(favoriteAppLabel(), 13f, TouchStyle.MUTED), 7)
+        add(favorite, roundedButton("Choose an app", false) { chooseFavoriteApp() }, 12)
+        add(page, favorite, 14)
+        section("CUSTOM GESTURES")
+        add(page, text("No double-tap action? Single tap responds instantly.", 13f, TouchStyle.MUTED), 2)
         val actions = card()
         val taps = arrayOf(
             Triple("◎", "Single tap", TouchPrefs.SINGLE),
@@ -539,7 +595,7 @@ class MainActivity : Activity() {
             val key = item.third
             val fallback = when (index) { 0 -> "MENU"; 1 -> "SCREENSHOT"; else -> "LOCK" }
             val currentAction = prefs.getString(key, fallback) ?: fallback
-            val label = TouchPrefs.actionKeys.indexOf(currentAction).takeIf { it >= 0 }?.let { TouchPrefs.actionLabels[it] } ?: currentAction
+            val label = TouchActionCatalog.resolve(currentAction, fallback).shortLabel
             val r = row().apply {
                 minimumHeight = dp(86)
                 isClickable = true
@@ -718,6 +774,99 @@ class MainActivity : Activity() {
         render()
     }
 
+    private fun applyPreset(preset: ControlPreset) {
+        AlertDialog.Builder(this)
+            .setTitle("Use ${preset.title}?")
+            .setMessage("This replaces the three tap gestures and six quick-control slots. Appearance and pinned shortcuts stay unchanged.")
+            .setPositiveButton("Apply") { _, _ ->
+                val editor = prefs.edit()
+                val keys = listOf(TouchPrefs.SINGLE, TouchPrefs.DOUBLE, TouchPrefs.LONG)
+                keys.zip(preset.gestures).forEach { (key, action) -> editor.putString(key, action) }
+                TouchPrefs.quickKeys.zip(preset.quick).forEach { (key, action) -> editor.putString(key, action) }
+                editor.apply()
+                render()
+                toast("${preset.title} preset applied")
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private data class AppChoice(val label: String, val component: ComponentName) {
+        override fun toString() = "$label\n${component.packageName}"
+    }
+
+    private fun favoriteAppLabel(): String {
+        val chosen = prefs.getString(TouchPrefs.FAVORITE_APP, null)?.let(ComponentName::unflattenFromString)
+            ?: return "Choose an app to open from any screen."
+        return try { packageManager.getActivityInfo(chosen, 0).loadLabel(packageManager).toString() }
+        catch (_: Exception) { "Selected app is no longer installed. Choose another." }
+    }
+
+    private fun chooseFavoriteApp() {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val choices = packageManager.queryIntentActivities(intent, 0).mapNotNull { info ->
+            val activity = info.activityInfo ?: return@mapNotNull null
+            if (!activity.exported || activity.packageName == packageName) return@mapNotNull null
+            AppChoice(info.loadLabel(packageManager).toString(), ComponentName(activity.packageName, activity.name))
+        }.distinctBy { it.component }.sortedBy { it.label.lowercase() }
+        if (choices.isEmpty()) { toast("No launchable apps found"); return }
+        val body = column()
+        pad(body, 16, 12, 16, 8)
+        val query = EditText(this).apply {
+            hint = "Search apps"
+            setSingleLine(true)
+        }
+        add(body, query)
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, choices.toMutableList())
+        val list = ListView(this).apply { this.adapter = adapter }
+        add(body, list, 8, -1, minOf(dp(300), (resources.displayMetrics.heightPixels / 2).coerceAtLeast(dp(100))))
+        val dialog = AlertDialog.Builder(this).setTitle("Favorite app").setView(body)
+            .setNegativeButton("Cancel", null).create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val choice = adapter.getItem(position) ?: return@setOnItemClickListener
+            prefs.edit().putString(TouchPrefs.FAVORITE_APP, choice.component.flattenToString()).apply()
+            dialog.dismiss()
+            render()
+            toast("${choice.label} selected")
+        }
+        query.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { adapter.filter.filter(s) }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+        dialog.show()
+    }
+
+    private fun addQuickTile() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                val manager = getSystemService(StatusBarManager::class.java)
+                if (manager != null) {
+                    manager.requestAddTileService(
+                        ComponentName(this, KeyvioraTileService::class.java),
+                        "KEYVIORA", Icon.createWithResource(this, R.drawable.ic_keyviora_tile),
+                        mainExecutor
+                    ) { result ->
+                        if (isFinishing || isDestroyed) return@requestAddTileService
+                        when (result) {
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED,
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> toast("KEYVIORA tile is ready")
+                            else -> showTileInstructions()
+                        }
+                    }
+                    return
+                }
+            } catch (_: Exception) { }
+        }
+        showTileInstructions()
+    }
+
+    private fun showTileInstructions() {
+        AlertDialog.Builder(this)
+            .setTitle("Add KEYVIORA to Quick Settings")
+            .setMessage("Swipe down twice, tap Edit (pencil or +), then move KEYVIORA to your active tiles. The tile layout varies by phone.")
+            .setPositiveButton("Got it", null).show()
+    }
+
     private fun setup() {
         add(page, text("Safety & setup", 30f, TouchStyle.WHITE, true), 12)
         add(page, text("See what's ready, enable what's missing.", 13f, TouchStyle.MUTED), 4)
@@ -735,6 +884,12 @@ class MainActivity : Activity() {
         add(serviceCard, roundedButton(if (svc == null) "Enable accessibility" else "Accessibility settings") { openAccessibility() }, 17)
         if (ready) add(serviceCard, roundedButton(if (visible) "Hide floating button" else "Show floating button", false) { toggleBubble() }, 10)
         add(page, serviceCard, 26)
+        section("QUICK SETTINGS RECOVERY")
+        val tileCard = card()
+        add(tileCard, text("KEYVIORA system tile", 17f, TouchStyle.WHITE, true))
+        add(tileCard, text("Show or hide your floating button straight from Android Quick Settings, even after you hide it in the app.", 13f, TouchStyle.MUTED), 7)
+        add(tileCard, roundedButton(if (Build.VERSION.SDK_INT >= 33) "Add Quick Settings tile" else "How to add the tile") { addQuickTile() }, 12)
+        add(page, tileCard, 10)
         section("GET STARTED")
         val guide = card()
         val steps = listOf(

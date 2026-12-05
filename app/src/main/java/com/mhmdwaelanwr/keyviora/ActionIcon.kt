@@ -51,6 +51,13 @@ internal class ActionIcon(context: Context, private val action: String, tint: In
             "BLUETOOTH" -> path(6f,6f,18f,17f,12f,22f,12f,2f,18f,7f,6f,18f)
             "NOTIFICATIONS" -> { path(5f,17f,7f,14f,7f,8f,9f,5f,15f,5f,17f,8f,17f,14f,19f,17f,5f,17f); line(10f,21f,14f,21f) }
             "DISPLAY" -> { rect(3f,4f,21f,17f); line(12f,17f,12f,21f); line(8f,21f,16f,21f) }
+            "SCREENSHOT_DELAYED" -> { canvas.drawCircle(12f,12f,9f,pen); path(12f,6f,12f,12f,16f,14f) }
+            "MEDIA_PLAY_PAUSE" -> { path(4f,4f,13f,12f,4f,20f,4f,4f); line(17f,5f,17f,19f); line(21f,5f,21f,19f) }
+            "MEDIA_NEXT" -> { path(5f,4f,16f,12f,5f,20f,5f,4f); line(20f,4f,20f,20f) }
+            "MEDIA_PREVIOUS" -> { path(19f,4f,8f,12f,19f,20f,19f,4f); line(4f,4f,4f,20f) }
+            "MUTE" -> { path(3f,9f,7f,9f,11f,5f,11f,19f,7f,15f,3f,15f,3f,9f); line(15f,9f,21f,15f); line(21f,9f,15f,15f) }
+            "FAVORITE_APP" -> path(12f,2f,15f,9f,22f,9f,17f,14f,19f,22f,12f,17f,5f,22f,7f,14f,2f,9f,9f,9f,12f,2f)
+            "SPLIT_SCREEN" -> { rect(4f,2f,20f,22f); line(4f,12f,20f,12f) }
             "HIDE" -> { line(5f,5f,19f,19f); line(19f,5f,5f,19f) }
             "NONE" -> { canvas.drawCircle(12f,12f,9f,pen); line(6f,18f,18f,6f) }
             "APP" -> { rect(3f,3f,21f,21f); canvas.drawCircle(12f,12f,4f,pen) }

@@ -14,6 +14,9 @@ object TouchPrefs {
     const val DOUBLE = "double_action"
     const val LONG = "long_action"
     const val SNAP_TO_EDGE = "snap_to_edge"
+    const val AUTO_DIM = "auto_dim"
+    const val ONE_HAND_PANEL = "one_hand_panel"
+    const val FAVORITE_APP = "favorite_app_component"
     const val SLOW_SCREENSHOT = "slow_screenshot_restore"
 
     // Primary grid slots. Stored by slot, not by label, so customization survives upgrades.

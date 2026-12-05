@@ -27,6 +27,13 @@ internal object TouchActionCatalog {
         TouchAction("DISPLAY", "إعدادات الشاشة", "◐", "Display"),
         TouchAction("SOUND", "إعدادات الصوت", "♫", "Sound"),
         TouchAction("APP", "فتح KEYVIORA", "⚙", "App"),
+        TouchAction("SCREENSHOT_DELAYED", "تصوير بعد 3 ثوانٍ", "◷", "Screenshot 3s"),
+        TouchAction("MUTE", "كتم صوت الوسائط", "♫", "Mute"),
+        TouchAction("MEDIA_PLAY_PAUSE", "تشغيل أو إيقاف الوسائط", "▶", "Play/pause"),
+        TouchAction("MEDIA_NEXT", "المقطع التالي", "»", "Next"),
+        TouchAction("MEDIA_PREVIOUS", "المقطع السابق", "«", "Previous"),
+        TouchAction("FAVORITE_APP", "فتح التطبيق المفضل", "★", "Favorite app"),
+        TouchAction("SPLIT_SCREEN", "تقسيم الشاشة", "▥", "Split screen"),
         TouchAction("HIDE", "إخفاء الزر", "✕", "Hide"),
         TouchAction("NONE", "بدون إجراء", "○", "None")
     )

@@ -6,6 +6,18 @@ KEYVIORA is a lightweight offline Android accessibility utility with a movable f
 
 [Editable Figma design](https://www.figma.com/design/eg7BsPgq2CYyORfeHb3BuG) · Android Studio source · No analytics or internet permission.
 
+## What's new in 1.0.0-beta — one-hand experience
+
+- **Five one-tap presets:** Everyday, Broken buttons, Navigation, Media and Easy tap. Confirm before replacing three gestures and six quick controls. Individual customization stays available.
+- **Instant single tap** when the double-tap action is set to None. Hold and drag still work.
+- **System Quick Settings tile:** show/hide or recover the bubble without opening the app. Add from Setup on Android 13+, or use the system tile editor on older versions.
+- **One-hand menu** near the bottom in portrait (optional); center in landscape. Auto-dim optionally fades the bubble after six seconds without shrinking its touch target.
+- **Fast volume control:** repeat volume changes and mute/unmute without closing the quick panel; media play/pause, previous and next are selectable shortcuts.
+- **Favorite app:** choose a launchable app locally using a searchable picker, assign it to any shortcut or open from More tools.
+- **Timed clean screenshot:** More tools → Screenshot 3s; cancel while the timer is visible. The timer, panel and bubble are removed before the system capture.
+- **Split screen** shortcut where the OS exposes the global action. Unsupported actions show feedback rather than pretending to work.
+- No account, no network access, no screen-content reading or broad installed-app access. Normal audio permission supports volume and media control; only launchable apps are visible to the favorite-app picker.
+
 ## What's new in 0.9.0-beta — devices, cleaner captures and usability
 
 - **Screenshot without the floating button:** KEYVIORA temporarily hides the bubble, dismisses the panel, waits for the compositor, then requests Android's system screenshot. The bubble restores after the capture delay without overriding the user's visibility preference. Repeated requests are ignored during capture.
