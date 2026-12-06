@@ -1,8 +1,10 @@
 package com.mhmdwaelanwr.keyviora
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.ComponentName
 import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -15,6 +17,8 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.view.KeyEvent
 import android.provider.Settings
 import android.view.GestureDetector
 import android.view.Gravity
@@ -39,10 +43,29 @@ class TouchAccessibilityService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val screenshot = ScreenshotSession()
     private lateinit var windowManager: WindowManager
     private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var menuView: View? = null
+    private var menuVolume: SeekBar? = null
+    private var menuVolumeLabel: TextView? = null
+    private var pendingCapture: Runnable? = null
+    private val idleDim = Runnable {
+        if (prefs().getBoolean(TouchPrefs.AUTO_DIM, false) && isBubbleVisible() && menuView == null) {
+            bubbleView?.alpha = minOf(configuredAlpha(), 0.35f)
+        }
+    }
+
+    private fun configuredAlpha() = prefs().getInt(TouchPrefs.OPACITY, 85).coerceIn(35, 100) / 100f
+
+    private fun wakeBubble(schedule: Boolean = true) {
+        handler.removeCallbacks(idleDim)
+        bubbleView?.alpha = configuredAlpha()
+        if (schedule && prefs().getBoolean(TouchPrefs.AUTO_DIM, false) && menuView == null && !screenshot.active) {
+            handler.postDelayed(idleDim, 6000L)
+        }
+    }
     private var flashlightOn = false
     private var torchCameraId: String? = null
     private var torchCallbackRegistered = false
@@ -68,7 +91,7 @@ class TouchAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() { if (pendingCapture != null) cancelCountdown() }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -80,6 +103,7 @@ class TouchAccessibilityService : AccessibilityService() {
             }
             persistBubblePosition(params)
         }
+        if (pendingCapture != null) cancelCountdown()
         closeMenu()
     }
 
@@ -95,6 +119,8 @@ class TouchAccessibilityService : AccessibilityService() {
 
     private fun cleanup() {
         handler.removeCallbacksAndMessages(null)
+        screenshot.finish()
+        pendingCapture = null
         if (torchCallbackRegistered) {
             try {
                 (getSystemService(CAMERA_SERVICE) as CameraManager).unregisterTorchCallback(torchCallback)
@@ -102,6 +128,7 @@ class TouchAccessibilityService : AccessibilityService() {
             torchCallbackRegistered = false
         }
         closeMenu()
+        handler.removeCallbacksAndMessages(null)
         bubbleView?.let { view ->
             try { windowManager.removeView(view) } catch (_: Exception) { }
         }
@@ -129,6 +156,7 @@ class TouchAccessibilityService : AccessibilityService() {
         prefs().edit().putInt(TouchPrefs.X, params.x).putInt(TouchPrefs.Y, params.y).apply()
     }
 
+    @android.annotation.SuppressLint("RtlHardcoded")
     private fun createBubble() {
         if (bubbleView != null) return
         val diameter = dp(prefs().getInt(TouchPrefs.SIZE, 60).coerceIn(48, 88))
@@ -164,7 +192,8 @@ class TouchAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = Gravity.TOP or Gravity.LEFT
+            setTitle("KEYVIORA bubble")
             x = BubbleBounds.clamp(prefs().getInt(TouchPrefs.X, defaultX), metrics.widthPixels, diameter)
             y = BubbleBounds.clampWithinInsets(
                 prefs().getInt(TouchPrefs.Y, defaultY),
@@ -178,8 +207,15 @@ class TouchAccessibilityService : AccessibilityService() {
         var bubbleStartX = layout.x
         var bubbleStartY = layout.y
         var wasDragged = false
-        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+        val gestureListener = object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                if (ControlPresets.instantSingle(prefs().getString(TouchPrefs.DOUBLE, "SCREENSHOT"))) {
+                    runConfigured(TouchPrefs.SINGLE, "MENU")
+                    return true
+                }
+                return false
+            }
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 runConfigured(TouchPrefs.SINGLE, "MENU")
                 return true
@@ -201,9 +237,16 @@ class TouchAccessibilityService : AccessibilityService() {
                 try { windowManager.updateViewLayout(button, p) } catch (_: Exception) { }
                 return true
             }
-        })
+        }
+        val detector = GestureDetector(this, gestureListener)
         button.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                wakeBubble(schedule = false)
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    button.animate().cancel()
+                    button.animate().scaleX(0.94f).scaleY(0.94f).setDuration(85L).start()
+                }
+                detector.setOnDoubleTapListener(if (ControlPresets.instantSingle(prefs().getString(TouchPrefs.DOUBLE, "SCREENSHOT"))) null else gestureListener)
                 bubbleStartX = bubbleParams?.x ?: 0
                 bubbleStartY = bubbleParams?.y ?: 0
                 touchStartRawX = event.rawX
@@ -211,7 +254,7 @@ class TouchAccessibilityService : AccessibilityService() {
                 wasDragged = false
             }
             detector.onTouchEvent(event)
-            if (event.actionMasked == MotionEvent.ACTION_UP) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                 bubbleParams?.let { params ->
                     if (wasDragged && prefs().getBoolean(TouchPrefs.SNAP_TO_EDGE, true)) {
                         params.x = BubbleBounds.snapToEdge(
@@ -222,10 +265,15 @@ class TouchAccessibilityService : AccessibilityService() {
                     persistBubblePosition(params)
                 }
                 wasDragged = false
+                button.animate().cancel()
+                if (ValueAnimator.areAnimatorsEnabled()) button.animate().scaleX(1f).scaleY(1f).setDuration(100L).start()
+                else { button.scaleX = 1f; button.scaleY = 1f }
+                wakeBubble()
             }
             true
         }
         try {
+            button.visibility = if (screenshot.shouldShowBubble(prefs().getBoolean(TouchPrefs.BUBBLE_VISIBLE, true))) View.VISIBLE else View.GONE
             windowManager.addView(button, layout)
             refreshAppearance()
         } catch (ex: Exception) {
@@ -249,7 +297,7 @@ class TouchAccessibilityService : AccessibilityService() {
             dot.layoutParams = FrameLayout.LayoutParams(size * 2 / 5, size * 2 / 5, Gravity.CENTER)
             dot.background = TouchStyle.oval(this, prefs().getInt(TouchPrefs.ACCENT, TouchStyle.BLUE))
         }
-        view.alpha = prefs().getInt(TouchPrefs.OPACITY, 85).coerceIn(35, 100) / 100f
+        wakeBubble()
         try { windowManager.updateViewLayout(view, params) } catch (_: Exception) { }
     }
 
@@ -269,13 +317,23 @@ class TouchAccessibilityService : AccessibilityService() {
     }
 
     /** Actual overlay state, not merely the last value saved in preferences. */
-    fun isBubbleVisible(): Boolean = bubbleView?.visibility == View.VISIBLE
+    fun isBubbleVisible(): Boolean = bubbleView?.isAttachedToWindow == true && bubbleView?.visibility == View.VISIBLE
+
+    fun isTakingScreenshot(): Boolean = screenshot.active
+
+    fun isBubbleEnabled(): Boolean = prefs().getBoolean(TouchPrefs.BUBBLE_VISIBLE, true)
+
+    private fun applyBubbleVisibility() {
+        bubbleView?.visibility = if (screenshot.shouldShowBubble(prefs().getBoolean(TouchPrefs.BUBBLE_VISIBLE, true))) View.VISIBLE else View.GONE
+    }
 
     fun setBubbleVisible(visible: Boolean) {
+        if (!visible && pendingCapture != null) cancelCountdown()
         prefs().edit().putBoolean(TouchPrefs.BUBBLE_VISIBLE, visible).apply()
         if (visible && bubbleView == null) createBubble()
-        bubbleView?.visibility = if (visible) View.VISIBLE else View.GONE
+        applyBubbleVisibility()
         if (!visible) closeMenu()
+        if (visible) wakeBubble() else handler.removeCallbacks(idleDim)
     }
 
     private fun hapticFeedback(view: View?) {
@@ -287,6 +345,7 @@ class TouchAccessibilityService : AccessibilityService() {
     private fun runConfigured(key: String, defaultAction: String) {
         val saved = prefs().getString(key, defaultAction)
         val action = TouchActionCatalog.resolve(saved, defaultAction).key
+        wakeBubble()
         if (action != "NONE") hapticFeedback(bubbleView)
         execute(action)
     }
@@ -296,14 +355,15 @@ class TouchAccessibilityService : AccessibilityService() {
 
     private fun execute(action: String) {
         // An explicitly disabled gesture must not close an already-open panel.
-        if (action == "NONE") return
+        if (action == "NONE" || screenshot.active) return
         // Close first so system screenshots do not capture the expanded menu.
-        if (action != "MENU") closeMenu()
+        if (action != "MENU" && !(menuVolume != null && action in listOf("VOLUME_UP", "VOLUME_DOWN", "MUTE"))) closeMenu()
         when (action) {
             "MENU" -> if (menuView == null) showMenu() else closeMenu()
             "LOCK" -> global(GLOBAL_ACTION_LOCK_SCREEN)
             "POWER" -> showPowerConfirmation()
-            "SCREENSHOT" -> handler.postDelayed({ global(GLOBAL_ACTION_TAKE_SCREENSHOT) }, 160)
+            "SCREENSHOT" -> captureCleanScreenshot()
+            "SCREENSHOT_DELAYED" -> captureCleanScreenshot(delayed = true)
             "HOME" -> global(GLOBAL_ACTION_HOME)
             "BACK" -> global(GLOBAL_ACTION_BACK)
             "RECENTS" -> global(GLOBAL_ACTION_RECENTS)
@@ -311,6 +371,12 @@ class TouchAccessibilityService : AccessibilityService() {
             "QUICK_SETTINGS" -> global(GLOBAL_ACTION_QUICK_SETTINGS)
             "VOLUME_UP" -> volume(AudioManager.ADJUST_RAISE)
             "VOLUME_DOWN" -> volume(AudioManager.ADJUST_LOWER)
+            "MUTE" -> volume(AudioManager.ADJUST_TOGGLE_MUTE)
+            "MEDIA_PLAY_PAUSE" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            "MEDIA_NEXT" -> mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            "MEDIA_PREVIOUS" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            "SPLIT_SCREEN" -> global(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+            "FAVORITE_APP" -> launchFavoriteApp()
             "FLASHLIGHT" -> toggleFlashlight()
             "WIFI" -> openSystemSettings(Settings.ACTION_WIFI_SETTINGS)
             "BLUETOOTH" -> openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS)
@@ -321,7 +387,98 @@ class TouchAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Two-step confirmation: never casually power off a HONOR with a broken power key. */
+    /**
+     * Suppress both windows before asking Android to capture the screen.
+     * GLOBAL_ACTION_TAKE_SCREENSHOT reports dispatch, not completion, so wait for
+     * the compositor before dispatch and give the OEM screenshot UI time to finish.
+     */
+    private fun captureCleanScreenshot(delayed: Boolean = false) {
+        if (!screenshot.begin()) return
+        closeMenu()
+        handler.removeCallbacks(idleDim)
+        applyBubbleVisibility()
+        if (delayed) {
+            val countdown = Runnable {
+                pendingCapture = null
+                closeMenu()
+                dispatchScreenshot()
+            }
+            pendingCapture = countdown
+            if (showCountdown()) handler.postDelayed(countdown, 3000L)
+            else cancelCountdown()
+        } else dispatchScreenshot()
+    }
+
+    private fun showCountdown(): Boolean {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(8), dp(8), dp(8))
+            background = background(TouchStyle.SURFACE, 20, TouchStyle.BORDER)
+        }
+        val copy = menuText("Screenshot in 3 seconds", 15f, TouchStyle.WHITE, true)
+        card.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
+        val cancel = menuText("Cancel", 14f, TouchStyle.BLUE, true).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { cancelCountdown() }
+        }
+        card.addView(cancel, LinearLayout.LayoutParams(dp(80), dp(48)))
+        val layout = WindowManager.LayoutParams(
+            minOf((resources.displayMetrics.widthPixels - dp(24)).coerceAtLeast(dp(160)), dp(380)),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(40)
+        }
+        return try {
+            windowManager.addView(card, layout)
+            menuView = card
+            for (seconds in 2 downTo 1) {
+                handler.postDelayed({
+                    if (menuView === card && pendingCapture != null) copy.text = "Screenshot in $seconds seconds"
+                }, (3 - seconds) * 1000L)
+            }
+            true
+        }
+        catch (_: Exception) { toast("Could not show screenshot timer"); false }
+    }
+
+    private fun cancelCountdown() {
+        val pending = pendingCapture ?: return
+        handler.removeCallbacks(pending)
+        pendingCapture = null
+        closeMenu()
+        screenshot.finish()
+        applyBubbleVisibility()
+        wakeBubble()
+    }
+
+    private fun dispatchScreenshot() {
+        handler.postDelayed({
+            val accepted = try {
+                val power = getSystemService(POWER_SERVICE) as PowerManager
+                power.isInteractive && performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            } catch (_: Exception) { false }
+            val delay = when {
+                !accepted -> 0L
+                prefs().getBoolean(TouchPrefs.SLOW_SCREENSHOT, false) -> ScreenshotSession.SLOW_RESTORE_MS
+                else -> ScreenshotSession.RESTORE_MS
+            }
+            handler.postDelayed({
+                screenshot.finish()
+                applyBubbleVisibility()
+                wakeBubble()
+                if (!accepted) toast("Screenshot is unavailable on this screen or Android version")
+            }, delay)
+        }, ScreenshotSession.SETTLE_MS)
+    }
+
+    /** Two-step confirmation: never casually power off a phone with a broken power key. */
     private fun showPowerConfirmation() {
         if (menuView != null) closeMenu()
         val box = LinearLayout(this).apply {
@@ -331,7 +488,7 @@ class TouchAccessibilityService : AccessibilityService() {
         }
         val heading = menuText("POWER BUTTON WARNING", 16f, TouchStyle.AMBER, true)
         box.addView(heading)
-        val warning = menuText("Your physical power button is broken. If you completely switch off this phone, KEYVIORA cannot turn it back on.", 14f, TouchStyle.WHITE).apply {
+        val warning = menuText("If your physical power button is broken, fully switching off this phone may leave you unable to turn it back on. KEYVIORA cannot start a powered-off phone.", 14f, TouchStyle.WHITE).apply {
             setPadding(0, dp(12), 0, dp(12))
         }
         box.addView(warning)
@@ -367,10 +524,33 @@ class TouchAccessibilityService : AccessibilityService() {
     private fun volume(direction: Int) {
         try {
             val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, if (menuVolume == null) AudioManager.FLAG_SHOW_UI else 0)
+            menuVolume?.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            menuVolume?.let { menuVolumeLabel?.text = if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) "Muted" else "${(100f * it.progress / it.max).toInt()}%" }
         } catch (_: Exception) {
             toast("تعذر التحكم في الصوت")
         }
+    }
+
+    private fun mediaKey(keyCode: Int) {
+        try {
+            val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        } catch (_: Exception) { toast("Media control is unavailable") }
+    }
+
+    private fun launchFavoriteApp() {
+        val component = prefs().getString(TouchPrefs.FAVORITE_APP, null)?.let(ComponentName::unflattenFromString)
+        if (component == null) {
+            toast("Choose a favorite app in Gestures first")
+            openApp()
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) { toast("Favorite app is unavailable. Choose another in Gestures.") }
     }
 
     private fun toggleFlashlight() {
@@ -432,17 +612,18 @@ class TouchAccessibilityService : AccessibilityService() {
     private fun showMenu() = showMenuPage(0)
 
     private fun showMenuPage(page: Int) {
-        if (menuView != null) return
+        if (menuView != null || screenshot.active) return
+        wakeBubble(schedule = false)
         val accent = prefs().getInt(TouchPrefs.ACCENT, TouchStyle.BLUE)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(15))
-            background = background(0xFF101A2A.toInt(), 28, 0xFF345075.toInt())
+            background = background(TouchStyle.SURFACE, 28, TouchStyle.BORDER)
             elevation = dp(16).toFloat()
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val title = menuText(if (page == 0) "QUICK CONTROLS" else "MORE TOOLS", 14f, TouchStyle.MUTED, true)
-        header.addView(title, LinearLayout.LayoutParams(0, dp(34), 1f))
+        val title = menuText(if (page == 0) "Quick controls" else "More tools", 20f, TouchStyle.WHITE, true)
+        header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         val dismiss = menuText("×", 29f).apply {
             gravity = Gravity.CENTER
             isClickable = true
@@ -466,7 +647,9 @@ class TouchAccessibilityService : AccessibilityService() {
         val shortcuts = if (page == 0) quickShortcuts else favorites + listOf(
             Triple("ᛒ", "Bluetooth", "BLUETOOTH"), Triple("☷", "Quick panel", "QUICK_SETTINGS"),
             Triple("◐", "Display", "DISPLAY"), Triple("♫", "Sound", "SOUND"),
-            Triple("☼", "Torch", "FLASHLIGHT"), Triple("✕", "Hide", "HIDE")
+            Triple("☼", "Torch", "FLASHLIGHT"), Triple("✕", "Hide", "HIDE"),
+            Triple("◷", "Screenshot 3s", "SCREENSHOT_DELAYED"), Triple("★", "Favorite app", "FAVORITE_APP"),
+            Triple("▥", "Split screen", "SPLIT_SCREEN")
         )
         if (page == 1) {
             panel.addView(menuText("PINNED SHORTCUTS", 11f, TouchStyle.MUTED, true))
@@ -476,11 +659,13 @@ class TouchAccessibilityService : AccessibilityService() {
                 panel.addView(menuText("MORE ACTIONS", 11f, TouchStyle.MUTED, true))
             }
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((symbol, label, action) in r) {
+            for ((_, label, action) in r) {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    background = background(if (action == "LOCK") 0xFF2B65EF.toInt() else 0xFF19283E.toInt(), 17)
+                    background = TouchStyle.pressable(this@TouchAccessibilityService, TouchStyle.TILE, 18, TouchStyle.BORDER)
+                    minimumHeight = dp(90)
+                    setPadding(dp(4), dp(10), dp(4), dp(10))
                     isClickable = true
                     isFocusable = true
                     contentDescription = label
@@ -489,14 +674,13 @@ class TouchAccessibilityService : AccessibilityService() {
                         execute(action)
                     }
                 }
-                val glyph = menuText(symbol, 25f, if (action == "LOCK") TouchStyle.WHITE else accent, true).apply {
-                    gravity = Gravity.CENTER
-                    background = background(if (action == "LOCK") 0xFF457FF4.toInt() else 0xFF243B59.toInt(), 40)
+                val glyph = ActionIcon(this, action, accent).apply {
+                    background = background(TouchStyle.BG, 40)
                 }
                 cell.addView(glyph, LinearLayout.LayoutParams(dp(43), dp(43)))
                 val caption = menuText(label, 12f, TouchStyle.WHITE, true).apply { gravity = Gravity.CENTER }
-                cell.addView(caption, LinearLayout.LayoutParams(-1, dp(22)).apply { topMargin = dp(2) })
-                line.addView(cell, LinearLayout.LayoutParams(0, dp(91), 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
+                cell.addView(caption, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+                line.addView(cell, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
             }
             panel.addView(line)
         }
@@ -519,33 +703,45 @@ class TouchAccessibilityService : AccessibilityService() {
                 thumbTintList = ColorStateList.valueOf(TouchStyle.WHITE)
                 progressBackgroundTintList = ColorStateList.valueOf(0xFF354A68.toInt())
             }
-            valLabel.text = "${(100f * seek.progress / seek.max).toInt()}%"
+            menuVolume = seek
+            menuVolumeLabel = valLabel
+            valLabel.text = if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) "Muted" else "${(100f * seek.progress / seek.max).toInt()}%"
             seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, v: Int, fromUser: Boolean) {
                     if (fromUser) {
                         try { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) }
                         catch (_: Exception) { }
-                        valLabel.text = "${(100f * v / seek.max).toInt()}%"
+                        valLabel.text = if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) "Muted" else "${(100f * audio.getStreamVolume(AudioManager.STREAM_MUSIC) / seek.max).toInt()}%"
                     }
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) = Unit
                 override fun onStopTrackingTouch(bar: SeekBar?) = Unit
             })
             audioCard.addView(seek, LinearLayout.LayoutParams(-1, dp(48)))
-            panel.addView(audioCard, LinearLayout.LayoutParams(-1, dp(96)).apply { topMargin = dp(10) })
+            val mute = menuText("Mute / unmute", 13f, accent, true).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                isFocusable = true
+                isClickable = true
+                setOnClickListener { hapticFeedback(it); volume(AudioManager.ADJUST_TOGGLE_MUTE) }
+            }
+            audioCard.addView(mute)
+            panel.addView(audioCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
             val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val navigate = listOf(Triple("↶", "Back", "BACK"),Triple("⌂", "Home", "HOME"),Triple("▤", "Recent", "RECENTS"))
-            for ((icon,label,action) in navigate) {
+            for ((_,label,action) in navigate) {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     background = background(TouchStyle.SURFACE, 16)
                     isClickable = true
+                    isFocusable = true
+                    contentDescription = label
                     setOnClickListener { hapticFeedback(it); execute(action) }
                 }
-                val iconText = menuText(icon, 25f, TouchStyle.MINT, true).apply { gravity = Gravity.CENTER }
-                cell.addView(iconText, LinearLayout.LayoutParams(-1, dp(32)))
+                val iconText = ActionIcon(this, action, TouchStyle.MINT)
+                cell.addView(iconText, LinearLayout.LayoutParams(dp(36), dp(36)))
                 val textLabel = menuText(label, 11f).apply { gravity = Gravity.CENTER }
                 cell.addView(textLabel, LinearLayout.LayoutParams(-1, dp(21)))
                 nav.addView(cell, LinearLayout.LayoutParams(0, dp(68), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
@@ -562,7 +758,9 @@ class TouchAccessibilityService : AccessibilityService() {
         panel.addView(more, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
 
         // Keep the full menu reachable with larger fonts or limited landscape height.
-        val maxHeight = (resources.displayMetrics.heightPixels - dp(40)).coerceAtLeast(dp(160))
+        val metrics = resources.displayMetrics
+        val oneHand = prefs().getBoolean(TouchPrefs.ONE_HAND_PANEL, true) && metrics.heightPixels > metrics.widthPixels
+        val maxHeight = (metrics.heightPixels - dp(if (oneHand) 110 else 72)).coerceAtLeast(dp(160))
         val scroll = object : ScrollView(this) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 super.onMeasure(
@@ -583,15 +781,30 @@ class TouchAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER }
-        try { windowManager.addView(scroll, params); menuView = scroll }
-        catch (_: Exception) { toast("تعذر فتح القائمة") }
+        ).apply {
+            gravity = if (oneHand) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
+            if (oneHand) y = dp(52)
+        }
+        try {
+            windowManager.addView(scroll, params)
+            menuView = scroll
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                scroll.alpha = 0f
+                scroll.translationY = dp(10).toFloat()
+                scroll.animate().alpha(1f).translationY(0f).setDuration(140L).start()
+            }
+        }
+        catch (_: Exception) { menuVolume = null; menuVolumeLabel = null; wakeBubble(); toast("تعذر فتح القائمة") }
     }
 
     private fun closeMenu() {
         val view = menuView ?: return
+        view.animate().cancel()
         try { windowManager.removeView(view) } catch (_: Exception) { }
         menuView = null
+        menuVolume = null
+        menuVolumeLabel = null
+        wakeBubble()
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
