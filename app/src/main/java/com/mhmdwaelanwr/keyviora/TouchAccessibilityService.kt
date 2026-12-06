@@ -91,7 +91,7 @@ class TouchAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() { if (pendingCapture != null) cancelCountdown() }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -435,7 +435,16 @@ class TouchAccessibilityService : AccessibilityService() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(40)
         }
-        return try { windowManager.addView(card, layout); menuView = card; true }
+        return try {
+            windowManager.addView(card, layout)
+            menuView = card
+            for (seconds in 2 downTo 1) {
+                handler.postDelayed({
+                    if (menuView === card && pendingCapture != null) copy.text = "Screenshot in $seconds seconds"
+                }, (3 - seconds) * 1000L)
+            }
+            true
+        }
         catch (_: Exception) { toast("Could not show screenshot timer"); false }
     }
 

@@ -1,5 +1,6 @@
 package com.mhmdwaelanwr.keyviora
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -26,14 +27,18 @@ class KeyvioraTileService : TileService() {
                 startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(intent)
+                launchLegacy(intent)
             }
         } else if (!service.isTakingScreenshot()) {
             service.setBubbleVisible(!service.isBubbleVisible())
         }
         updateTile()
     }
+
+    // The Intent overload is required before Android 14; never invoke it on newer versions.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun launchLegacy(intent: Intent) = startActivityAndCollapse(intent)
 
     private fun updateTile() {
         val tile = qsTile ?: return
