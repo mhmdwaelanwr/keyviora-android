@@ -84,6 +84,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
             echo "::error::KVM is unavailable on this runner; emulator test cannot execute."
             exit 1
@@ -106,10 +107,7 @@ jobs:
             adb pull /sdcard/keyviora-home.png screenshots/keyviora-home.png
             adb shell settings put secure enabled_accessibility_services com.mhmdwaelanwr.keyviora/com.mhmdwaelanwr.keyviora.TouchAccessibilityService
             adb shell settings put secure accessibility_enabled 1
-            for i in $(seq 1 15); do
-              if adb shell dumpsys window windows | grep -Fq "KEYVIORA bubble"; then break; fi
-              sleep 2
-            done
+            for i in $(seq 1 15); do if adb shell dumpsys window windows | grep -Fq "KEYVIORA bubble"; then break; fi; sleep 2; done
             adb shell dumpsys window windows > screenshots/window-state.txt
             grep -F "KEYVIORA bubble" screenshots/window-state.txt
             adb shell screencap -p /sdcard/keyviora-active.png

@@ -1,4 +1,12 @@
-# KEYVIORA 0.8.0-beta — UX & quality report
+# KEYVIORA 1.0.0-beta — UX & quality report
+
+## Current beta verification (2026-12-06)
+
+- Debug compilation, JVM unit tests and Android lint passed on app commit `8b123e8e2052ac3c4ac2a25ec3e4ab76e0c1c8e5` in [run #57](https://github.com/mhmdwaelanwr/keyviora-android/actions/runs/47585492024).
+- Android 13 and 15 emulators booted, but their smoke script failed on a multiline shell loop; the workflow now uses a single-line loop compatible with the emulator runner. Android 11 could not start because KVM was unavailable on its runner. A new run must verify the repaired workflow.
+- Physical HONOR, OPPO and realme device acceptance is still pending. This remains a beta, not a certified production release.
+
+## Historical verification notes
 
 ## Previous verified build
 The previous `main` version passed Android debug compile, lint and Android 15 emulator launch:
